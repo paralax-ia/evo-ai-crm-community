@@ -612,6 +612,8 @@ Rails.application.routes.draw do
             patch :move_to_stage
             patch :update_custom_fields
             patch :update_conversation
+            post :complete
+            post :reopen
           end
           collection do
             patch :bulk_move
