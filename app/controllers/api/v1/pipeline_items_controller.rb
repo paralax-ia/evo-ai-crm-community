@@ -14,6 +14,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
   WRITE_ACTIONS = %w[
     create update bulk_move move_conversation
     move_to_stage update_conversation update_custom_fields
+    complete reopen
   ].freeze
 
   # Card writes authorize via Pundit (PipelinePolicy#update_items?), not the
@@ -23,7 +24,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
   EvoPermissionConcern.register_permission_key('pipeline_items.update')
 
   before_action :set_pipeline
-  before_action :set_pipeline_item, only: [:update, :destroy, :move_to_stage, :update_conversation, :update_custom_fields]
+  before_action :set_pipeline_item, only: [:update, :destroy, :move_to_stage, :update_conversation, :update_custom_fields, :complete, :reopen]
   before_action :ensure_authorized_user
   # Last in the chain: a caller without write permission must get 403, not a
   # business-rule 422 telling it the pipeline is archived.
@@ -346,6 +347,44 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
       ApiErrorCodes::INTERNAL_ERROR,
       'Error removing item from pipeline',
       details: e.message,
+      status: :unprocessable_entity
+    )
+  end
+
+  def complete
+    resolve_conversation = ActiveModel::Type::Boolean.new.cast(
+      params.fetch(:resolve_conversation, true)
+    )
+    conversation = @pipeline_item.conversation
+
+    if @pipeline_item.completed_at.nil?
+      ActiveRecord::Base.transaction do
+        @pipeline_item.update!(completed_at: Time.current)
+        if resolve_conversation && conversation.present? && !conversation.resolved?
+          conversation.update!(status: :resolved)
+        end
+      end
+
+      dispatch_conversation_updated_event(conversation.reload) if conversation.present?
+    end
+
+    success_response(
+      data: PipelineItemSerializer.serialize(@pipeline_item.reload, include_entity: true),
+      message: 'Pipeline item completed successfully'
+    )
+  end
+
+  def reopen
+    @pipeline_item.update!(completed_at: nil)
+
+    success_response(
+      data: PipelineItemSerializer.serialize(@pipeline_item.reload, include_entity: true),
+      message: 'Pipeline item reopened successfully'
+    )
+  rescue ActiveRecord::RecordInvalid => e
+    error_response(
+      ApiErrorCodes::BUSINESS_RULE_VIOLATION,
+      e.record.errors.full_messages.to_sentence,
       status: :unprocessable_entity
     )
   end
