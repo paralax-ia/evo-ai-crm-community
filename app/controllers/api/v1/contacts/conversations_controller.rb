@@ -1,4 +1,8 @@
 class Api::V1::Contacts::ConversationsController < Api::V1::Contacts::BaseController
+  require_permissions({
+    index: 'conversations.read'
+  })
+
   def index
     # Start with all conversations for this contact
     conversations = Conversation.includes(
@@ -13,5 +17,10 @@ class Api::V1::Contacts::ConversationsController < Api::V1::Contacts::BaseContro
     ).perform
 
     @conversations = conversations.order(last_activity_at: :desc).limit(20)
+
+    success_response(
+      data: ConversationSerializer.serialize_collection(@conversations, include_messages: false),
+      message: 'Contact conversations retrieved successfully'
+    )
   end
 end
