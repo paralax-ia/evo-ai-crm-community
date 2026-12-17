@@ -48,9 +48,27 @@ module PipelineItemSerializer
     end
   end
 
+  # Build a per-item latest-notes index in bulk (1 SQL query) to avoid N+1
+  # queries when serializing pipeline boards or item collections.
+  #
+  # @param items [Array<PipelineItem>, ActiveRecord::Relation]
+  # @return [Hash{String => String}] item_id => latest non-blank movement notes
+  def latest_notes_for(items)
+    ids = items.map(&:id)
+    return {} if ids.empty?
+
+    StageMovement
+      .where(pipeline_item_id: ids)
+      .where.not(notes: [nil, ''])
+      .select('DISTINCT ON (pipeline_item_id) pipeline_item_id, notes')
+      .order(Arel.sql('pipeline_item_id, created_at DESC, id DESC'))
+      .each_with_object({}) { |movement, acc| acc[movement.pipeline_item_id] = movement.notes }
+  end
+
   def serialize(pipeline_item, include_entity: false, include_tasks_info: false,
                 include_services_info: false, include_labels: false,
-                labels_by_title: nil, labels_by_id: nil, task_counts_by_item: nil)
+                labels_by_title: nil, labels_by_id: nil, task_counts_by_item: nil,
+                notes_by_item: nil)
     is_orphaned = if pipeline_item.conversation_id.present?
                     !pipeline_item.conversation.present?
                   elsif pipeline_item.contact_id.present?
@@ -58,6 +76,21 @@ module PipelineItemSerializer
                   else
                     true
                   end
+
+    resolved_notes = if notes_by_item
+                       notes_by_item[pipeline_item.id]
+                     elsif pipeline_item.association(:stage_movements).loaded?
+                       pipeline_item.stage_movements
+                                    .select { |m| m.notes.present? }
+                                    .max_by { |m| [m.created_at, m.id] }
+                                    &.notes
+                     else
+                       pipeline_item.stage_movements
+                                    .where.not(notes: [nil, ''])
+                                    .order(created_at: :desc, id: :desc)
+                                    .limit(1)
+                                    .pick(:notes)
+                     end
 
     result = {
       id: pipeline_item.id,
@@ -69,6 +102,7 @@ module PipelineItemSerializer
       item_id: pipeline_item.conversation_id || pipeline_item.contact_id,
       type: pipeline_item.lead? ? 'contact' : 'conversation',
       is_lead: pipeline_item.lead?,
+      notes: resolved_notes,
       custom_fields: pipeline_item.custom_fields || {},
       entered_at: pipeline_item.entered_at&.to_i,
       completed_at: pipeline_item.completed_at&.to_i,
@@ -171,6 +205,8 @@ module PipelineItemSerializer
   def serialize_collection(pipeline_items, **options)
     return [] unless pipeline_items
 
-    pipeline_items.map { |item| serialize(item, **options) }
+    items = pipeline_items.to_a
+    options = options.merge(notes_by_item: latest_notes_for(items)) unless options.key?(:notes_by_item)
+    items.map { |item| serialize(item, **options) }
   end
 end

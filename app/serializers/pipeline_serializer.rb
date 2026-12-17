@@ -67,6 +67,7 @@ module PipelineSerializer
         item_task_counts = if include_tasks_info
                              task_counts_by_item || PipelineItemSerializer.task_counts_for(active_items)
                            end
+        item_notes = PipelineItemSerializer.latest_notes_for(active_items)
 
         serialized_items = active_items.map do |item|
           PipelineItemSerializer.serialize(
@@ -77,7 +78,8 @@ module PipelineSerializer
             include_labels: include_labels,
             labels_by_title: labels_by_title,
             labels_by_id: labels_by_id,
-            task_counts_by_item: item_task_counts
+            task_counts_by_item: item_task_counts,
+            notes_by_item: item_notes
           )
         end
 
