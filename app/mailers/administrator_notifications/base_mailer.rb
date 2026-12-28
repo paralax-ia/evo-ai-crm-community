@@ -11,7 +11,8 @@ class AdministratorNotifications::BaseMailer < ApplicationMailer
 
   # Helper method to generate inbox URL
   def inbox_url(inbox)
-    "#{ENV.fetch('FRONTEND_URL', nil)}/app/settings/inboxes/#{inbox.id}"
+    base_url = ENV.fetch('FRONTEND_URL', '').to_s.chomp('/')
+    "#{base_url}/channels/#{inbox.id}/settings"
   end
 
   # Helper method to generate settings URL
